@@ -8,6 +8,15 @@ const { logger } = require('../utils/logger');
 
 const router = express.Router();
 
+const buildRouteLogContext = (req, extra = {}) => ({
+  requestId: req.requestId || req.correlationId,
+  correlationId: req.correlationId,
+  userId: req.user?.publicKey || req.user?.id,
+  transactionId:
+    req.body?.transactionId || req.headers?.['x-transaction-id'] || undefined,
+  ...extra,
+});
+
 /**
  * @openapi
  * @route POST /api/vault/create
@@ -21,9 +30,13 @@ const router = express.Router();
  * @param {string} smtAmount - SMT amount to mint
  * @returns {object} 201 - Created vault details
  */
-router.post('/create', authenticate, asyncHandler(async (req, res) => {
-  const { vaultContractId, collateralToken, collateralAmount, smtAmount } = req.body;
-  const user = req.user.publicKey;
+router.post(
+  '/create',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { vaultContractId, collateralToken, collateralAmount, smtAmount } =
+      req.body;
+    const user = req.user.publicKey;
 
     if (
       !vaultContractId ||
@@ -34,8 +47,13 @@ router.post('/create', authenticate, asyncHandler(async (req, res) => {
       throw new AppError('Missing required fields', 400, 'VALIDATION_ERROR');
     }
 
+    const logContext = buildRouteLogContext(req, {
+      userId: user,
+      vaultContractId,
+    });
+
     logger.info('Creating vault', {
-      correlationId: req.correlationId,
+      ...logContext,
       user,
       collateralToken,
       collateralAmount,
@@ -47,7 +65,8 @@ router.post('/create', authenticate, asyncHandler(async (req, res) => {
       user,
       collateralToken,
       collateralAmount,
-      smtAmount
+      smtAmount,
+      logContext
     );
 
     res.status(201).json({
@@ -70,22 +89,34 @@ router.post('/create', authenticate, asyncHandler(async (req, res) => {
  * @param {string} amount - Amount to add
  * @returns {object} 200 - Updated vault details
  */
-router.post('/:vaultId/add-collateral', authenticate, asyncHandler(async (req, res) => {
-  const { vaultId } = req.params;
-  const { vaultContractId, collateralToken, amount } = req.body;
+router.post(
+  '/:vaultId/add-collateral',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { vaultId } = req.params;
+    const { vaultContractId, collateralToken, amount } = req.body;
+    const logContext = buildRouteLogContext(req, { vaultContractId, vaultId });
 
-  const vault = await vaultService.addCollateral(
-    vaultContractId,
-    vaultId,
-    collateralToken,
-    amount
-  );
+    logger.info('Adding collateral to vault', {
+      ...logContext,
+      collateralToken,
+      amount,
+    });
 
-  res.json({
-    success: true,
-    data: vault,
-  });
-}));
+    const vault = await vaultService.addCollateral(
+      vaultContractId,
+      vaultId,
+      collateralToken,
+      amount,
+      logContext
+    );
+
+    res.json({
+      success: true,
+      data: vault,
+    });
+  })
+);
 
 /**
  * @openapi
@@ -99,17 +130,32 @@ router.post('/:vaultId/add-collateral', authenticate, asyncHandler(async (req, r
  * @param {string} smtAmount - SMT amount to mint
  * @returns {object} 200 - Updated vault details
  */
-router.post('/:vaultId/mint', authenticate, asyncHandler(async (req, res) => {
-  const { vaultId } = req.params;
-  const { vaultContractId, smtAmount } = req.body;
+router.post(
+  '/:vaultId/mint',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { vaultId } = req.params;
+    const { vaultContractId, smtAmount } = req.body;
+    const logContext = buildRouteLogContext(req, { vaultContractId, vaultId });
 
-  const vault = await vaultService.mintMore(vaultContractId, vaultId, smtAmount);
+    logger.info('Minting additional SMT from vault', {
+      ...logContext,
+      smtAmount,
+    });
 
-  res.json({
-    success: true,
-    data: vault,
-  });
-}));
+    const vault = await vaultService.mintMore(
+      vaultContractId,
+      vaultId,
+      smtAmount,
+      logContext
+    );
+
+    res.json({
+      success: true,
+      data: vault,
+    });
+  })
+);
 
 /**
  * @openapi
@@ -125,23 +171,37 @@ router.post('/:vaultId/mint', authenticate, asyncHandler(async (req, res) => {
  * @param {string} withdrawAmount - Collateral to withdraw (optional)
  * @returns {object} 200 - Updated vault details
  */
-router.post('/:vaultId/repay', authenticate, asyncHandler(async (req, res) => {
-  const { vaultId } = req.params;
-  const { vaultContractId, repayAmount, collateralToken, withdrawAmount } = req.body;
+router.post(
+  '/:vaultId/repay',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { vaultId } = req.params;
+    const { vaultContractId, repayAmount, collateralToken, withdrawAmount } =
+      req.body;
+    const logContext = buildRouteLogContext(req, { vaultContractId, vaultId });
 
-  const vault = await vaultService.repayAndWithdraw(
-    vaultContractId,
-    vaultId,
-    repayAmount || 0,
-    collateralToken,
-    withdrawAmount || 0
-  );
+    logger.info('Repaying vault debt and withdrawing collateral', {
+      ...logContext,
+      repayAmount: repayAmount || 0,
+      collateralToken,
+      withdrawAmount: withdrawAmount || 0,
+    });
 
-  res.json({
-    success: true,
-    data: vault,
-  });
-}));
+    const vault = await vaultService.repayAndWithdraw(
+      vaultContractId,
+      vaultId,
+      repayAmount || 0,
+      collateralToken,
+      withdrawAmount || 0,
+      logContext
+    );
+
+    res.json({
+      success: true,
+      data: vault,
+    });
+  })
+);
 
 /**
  * @openapi
@@ -155,96 +215,6 @@ router.post('/:vaultId/repay', authenticate, asyncHandler(async (req, res) => {
  * @param {string} debtToCover - Debt amount to cover
  * @returns {object} 200 - Liquidation result
  */
-router.post('/:vaultId/liquidate', authenticate, asyncHandler(async (req, res) => {
-  const { vaultId } = req.params;
-  const { vaultContractId, debtToCover } = req.body;
-  const liquidator = req.user.publicKey;
-
-  const vault = await vaultService.liquidate(
-    vaultContractId,
-    vaultId,
-    liquidator,
-    debtToCover
-  );
-
-  res.json({
-    success: true,
-    data: vault,
-  });
-}));
-
-/**
- * @openapi
- * @route GET /api/vault/{vaultId}
- * @name getVault
- * @description Get vault details by ID
- * @tags Vault
- * @security BearerAuth
- * @param {string} vaultId - Vault ID
- * @param {string} vaultContractId - Vault contract address
- * @returns {object} 200 - Vault details
- */
-router.get('/:vaultId', authenticate, asyncHandler(async (req, res) => {
-  const { vaultId } = req.params;
-  const { vaultContractId } = req.query;
-
-  const vault = await vaultService.getVault(vaultContractId, vaultId);
-
-  res.json({
-    success: true,
-    data: vault,
-  });
-}));
-
-/**
- * @openapi
- * @route GET /api/vault/{vaultId}/health
- * @name getVaultHealth
- * @description Get the health factor of a vault
- * @tags Vault
- * @security BearerAuth
- * @param {string} vaultId - Vault ID
- * @param {string} vaultContractId - Vault contract address
- * @returns {object} 200 - Health factor and collateralization ratio
- */
-router.get('/:vaultId/health', authenticate, asyncHandler(async (req, res) => {
-  const { vaultId } = req.params;
-  const { vaultContractId } = req.query;
-
-  const health = await vaultService.getVaultHealth(vaultContractId, vaultId);
-
-  res.json({
-    success: true,
-    data: {
-      collateralToken,
-      amount
-    }
-  });
-}));
-
-router.post(
-  '/:vaultId/repay',
-  authenticate,
-  asyncHandler(async (req, res) => {
-    const { vaultId } = req.params;
-    const { vaultContractId, repayAmount, collateralToken, withdrawAmount } =
-      req.body;
-
-    const vault = await vaultService.repayAndWithdraw(
-      vaultContractId,
-      vaultId,
-      repayAmount || 0,
-      collateralToken,
-      withdrawAmount || 0
-    );
-
-    res.json({
-      success: true,
-      data: vault,
-    });
-  })
-);
-
 router.post(
   '/:vaultId/liquidate',
   authenticate,
@@ -252,52 +222,29 @@ router.post(
     const { vaultId } = req.params;
     const { vaultContractId, debtToCover } = req.body;
     const liquidator = req.user.publicKey;
+    const logContext = buildRouteLogContext(req, {
+      userId: liquidator,
+      vaultContractId,
+      vaultId,
+    });
+
+    logger.info('Liquidating vault', {
+      ...logContext,
+      liquidator,
+      debtToCover,
+    });
 
     const vault = await vaultService.liquidate(
       vaultContractId,
       vaultId,
       liquidator,
-      debtToCover
+      debtToCover,
+      logContext
     );
 
     res.json({
       success: true,
       data: vault,
-    });
-  })
-);
-
-router.get(
-  '/:vaultId',
-  authenticate,
-  asyncHandler(async (req, res) => {
-    const { vaultId } = req.params;
-    const { vaultContractId } = req.query;
-
-    const vault = await vaultService.getVault(vaultContractId, vaultId);
-
-    res.json({
-      success: true,
-      data: vault,
-    });
-  })
-);
-
-router.get(
-  '/:vaultId/health',
-  authenticate,
-  asyncHandler(async (req, res) => {
-    const { vaultId } = req.params;
-    const { vaultContractId } = req.query;
-
-    const health = await vaultService.getVaultHealth(vaultContractId, vaultId);
-
-    res.json({
-      success: true,
-      data: {
-        vaultId,
-        collateralizationRatio: health,
-      },
     });
   })
 );
@@ -308,10 +255,17 @@ router.get(
   asyncHandler(async (req, res) => {
     const { userAddress } = req.params;
     const { vaultContractId } = req.query;
+    const logContext = buildRouteLogContext(req, {
+      vaultContractId,
+      targetUser: userAddress,
+    });
+
+    logger.debug('Fetching user vaults', logContext);
 
     const vaults = await vaultService.getUserVaults(
       vaultContractId,
-      userAddress
+      userAddress,
+      logContext
     );
 
     res.json({
@@ -326,10 +280,18 @@ router.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const { vaultContractId, threshold } = req.query;
+    const parsedThreshold = threshold ? parseInt(threshold) : 130;
+    const logContext = buildRouteLogContext(req, {
+      vaultContractId,
+      threshold: parsedThreshold,
+    });
+
+    logger.debug('Fetching liquidatable vaults', logContext);
 
     const vaults = await vaultService.getLiquidatableVaults(
       vaultContractId,
-      threshold ? parseInt(threshold) : 130
+      parsedThreshold,
+      logContext
     );
 
     res.json({
@@ -338,4 +300,76 @@ router.get(
     });
   })
 );
+
+/**
+ * @openapi
+ * @route GET /api/vault/{vaultId}
+ * @name getVault
+ * @description Get vault details by ID
+ * @tags Vault
+ * @security BearerAuth
+ * @param {string} vaultId - Vault ID
+ * @param {string} vaultContractId - Vault contract address
+ * @returns {object} 200 - Vault details
+ */
+router.get(
+  '/:vaultId',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { vaultId } = req.params;
+    const { vaultContractId } = req.query;
+    const logContext = buildRouteLogContext(req, { vaultContractId, vaultId });
+
+    logger.debug('Fetching vault details', logContext);
+
+    const vault = await vaultService.getVault(
+      vaultContractId,
+      vaultId,
+      logContext
+    );
+
+    res.json({
+      success: true,
+      data: vault,
+    });
+  })
+);
+
+/**
+ * @openapi
+ * @route GET /api/vault/{vaultId}/health
+ * @name getVaultHealth
+ * @description Get the health factor of a vault
+ * @tags Vault
+ * @security BearerAuth
+ * @param {string} vaultId - Vault ID
+ * @param {string} vaultContractId - Vault contract address
+ * @returns {object} 200 - Health factor and collateralization ratio
+ */
+router.get(
+  '/:vaultId/health',
+  authenticate,
+  asyncHandler(async (req, res) => {
+    const { vaultId } = req.params;
+    const { vaultContractId } = req.query;
+    const logContext = buildRouteLogContext(req, { vaultContractId, vaultId });
+
+    logger.debug('Fetching vault health', logContext);
+
+    const health = await vaultService.getVaultHealth(
+      vaultContractId,
+      vaultId,
+      logContext
+    );
+
+    res.json({
+      success: true,
+      data: {
+        vaultId,
+        collateralizationRatio: health,
+      },
+    });
+  })
+);
+
 module.exports = router;
